@@ -2004,13 +2004,14 @@ footer{
 ========================================== */
 
 const API_URL =
-"https://script.google.com/macros/s/AKfycbyb7UtTjLAxYgRaYGIUaJpyj4kmHvbJOIYVJakC3MMey3owTl3s3Q6bda1qOIPIByM4SA/exec";
+"https://script.google.com/macros/s/AKfycbzoJG3wXAN8IzyFxxEsBEXqt5X29pTJYe99f3cnfb_9VtmIIHw2sfVUjm_jBvtqjBoahQ/exec";
 
 const $ = id => document.getElementById(id);
 
 const ZONA = "America/Lima";
 
 let reportes = [];
+let editId = null;
 
 let conectado = false;
 
@@ -2161,7 +2162,7 @@ function normalizarTexto(valor){
     .replace(/[\u0300-\u036f]/g,"")
 
     .toLowerCase()
-
+    .replace(/\s+/g," ")
     .trim();
 
 }
@@ -2925,7 +2926,8 @@ function collect(){
 
   return {
 
-    id:date,
+    id:editId || (globalThis.crypto?.randomUUID?.() || Date.now()+"-"+Math.random().toString(36).slice(2)),
+    editar:!!editId,
 
     fecha:date,
 
@@ -3596,27 +3598,12 @@ async function guardarDia(){
 
   const r = collect();
 
-  const existente = reportes.find(x=>
-
-    x.fecha === r.fecha
-
-  );
-
+  const existente = reportes.find(x=>x.fecha === r.fecha && normalizarTexto(x.usuario) === normalizarTexto(r.usuario) && (!editId || x.id !== editId));
   if(existente){
-
-    const aceptar = confirm(
-
-      "Ya existe un reporte del " +
-
-      mostrarFecha(r.fecha) +
-
-      ". ¿Desea actualizarlo con los valores actuales?"
-
-    );
-
-    if(!aceptar) return;
-
+    alert("⚠️ Ya existe una notificación de este nombre para esta fecha. Abra el registro desde Historial para corregirlo.");
+    return;
   }
+  if(editId && !confirm("¿Desea actualizar esta notificación?")) return;
 
   guardando = true;
 
@@ -3644,8 +3631,8 @@ async function guardarDia(){
 
       guardado = reportes.find(x=>
 
-        x.fecha === r.fecha &&
-
+        x.id === r.id &&
+        x.notificadoEn === r.notificadoEn &&
         firmaReporte(x) === firmaReporte(r)
 
       );
@@ -3661,7 +3648,10 @@ async function guardarDia(){
     }
 
     if(!confirmado){
-
+      if(reportes.some(x=>x.id!==r.id && x.fecha===r.fecha && normalizarTexto(x.usuario)===normalizarTexto(r.usuario))){
+        alert("⚠️ Ya existe una notificación de este nombre para esta fecha.");
+        return;
+      }
       throw new Error(
 
         "No se pudo confirmar el contenido del reporte. Actualice los datos antes de repetir el envío."
@@ -3684,27 +3674,8 @@ async function guardarDia(){
 
       );
 
-    alert(
-
-      "✅ Reporte guardado correctamente.\\n\\n" +
-
-      "Fecha: " + mostrarFecha(r.fecha) +
-
-      "\\nSemana: " + etiquetaSE(epiInfo(r.fecha)) +
-
-      "\\nNotificador: " + r.usuario +
-
-      (
-
-        conservaHorario
-
-          ? "\\nHora de notificación: " + r.horaNotificacion
-
-          : "\\n\\nEl servidor no confirmó la fecha y hora de envío."
-
-      )
-
-    );
+    await mostrarExito(r, conservaHorario);
+    limpiarFormulario();
 
   }catch(error){
 
@@ -3738,6 +3709,7 @@ async function guardarDia(){
 ========================================== */
 
 function limpiarFormulario(){
+  editId = null;
 
   document.querySelectorAll(
 
@@ -3765,6 +3737,7 @@ function loadDay(r){
   if(!r) return;
 
   limpiarFormulario();
+  editId = r.id;
 
   $("fecha").value = r.fecha;
 
@@ -4268,6 +4241,17 @@ function tablaEdaSemanal(reps,tipo){
    REPORTE SEMANAL COMPLETO
 ========================================== */
 
+function agruparDia(lista){
+  if(!lista?.length) return null;
+  const agrupar = (campo, edades, claves, obtener = r=>r[campo] || []) => edades.map((age,i)=>({age,...Object.fromEntries(claves.map(k=>[k,suma(lista.map(r=>obtener(r)[i]?.[k]))]))}));
+  return {usuario:lista.map(r=>r.usuario).join(" / "),
+    edas:agrupar("edas",EDAS_AGES,["acuosa","disenterica","hospAcuosa","hospDisenterica","defAcuosa","defDisenterica"]),
+    iras:agrupar("iras",IRAS_AGES,IRA_CAMPOS),
+    sobasma:agrupar("sobasma",SOB_ASMA_AGES,["asma"],legacySobAsma),
+    febriles:agrupar("febriles",FEB_AGES,["casos"]),
+    febTotalEESS:suma(lista.map(r=>r.febTotalEESS))};
+}
+
 function weekly(){
 
   const fecha = $("semanaSelector").value;
@@ -4300,13 +4284,14 @@ function weekly(){
 
     if(r.fecha >= inicio && r.fecha <= fin){
 
-      porFecha.set(r.fecha,r);
+      if(!porFecha.has(r.fecha)) porFecha.set(r.fecha,[]);
+      porFecha.get(r.fecha).push(r);
 
     }
 
   });
 
-  const reps = [...porFecha.values()];
+  const reps = [...porFecha.values()].flat();
 
   const total = totalesGenerales(reps);
 
@@ -4432,7 +4417,7 @@ function weekly(){
 
         nombre:nombresDias[i],
 
-        reporte:porFecha.get(isoDate(d))
+        reporte:agruparDia(porFecha.get(isoDate(d)))
 
       };
 
@@ -4578,7 +4563,7 @@ function weekly(){
 
         Días registrados
 
-        <b>${reps.length}/7</b>
+        <b>${porFecha.size}/7</b>
 
       </div>
 
@@ -4863,7 +4848,7 @@ function weekly(){
 
             <td>TOTAL SEMANAL</td>
 
-            <td>${reps.length}/7</td>
+            <td>${porFecha.size}/7</td>
 
             <td>—</td>
 
@@ -5587,6 +5572,110 @@ iniciarSistema();
 
 </script>
 
+<style>
+@media (prefers-reduced-motion: no-preference) {
+  .panel.active { animation: abrirPanel .28s ease-out; }
+  .tab, #btnGuardar { transition: transform .18s, box-shadow .18s; }
+  .tab:hover, #btnGuardar:enabled:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 12px #0c365a26;
+  }
+  #diario input[type="number"] { transition: box-shadow .18s; }
+  #diario input[type="number"]:focus {
+    box-shadow: 0 0 0 3px #168adc40;
+  }
+  @keyframes abrirPanel {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+</style>
+<script>
+(() => {
+  const campo = document.querySelector('#diario [data-ira="0-nograve"]');
+  if (!campo || IRAS_AGES[0] !== "<02 m.") return;
+  campo.disabled = true;
+  campo.style.display = "none";
+  const celda = campo.closest("td");
+  celda.classList.add("iras-disabled");
+  celda.title = "No aplica para menores de 2 meses";
+  celda.setAttribute("aria-label", celda.title);
+  celda.append("—");
+})();
+</script>
+<style>
+#exito{
+  width:min(440px,92vw);padding:28px;margin:auto;
+  border:0;border-radius:22px;color:#092744;text-align:center;
+  background:linear-gradient(#e6faf5,white 145px);
+  box-shadow:0 24px 80px #031c3855
+}
+#exito::backdrop{background:#061f40a6;backdrop-filter:blur(5px)}
+#exito svg{
+  width:68px;height:68px;padding:15px;border-radius:50%;
+  background:#087c69;box-shadow:0 0 0 8px #d3f4e9;margin:8px
+}
+#exito h2{font-size:23px;margin:14px 0 6px}
+#exito p{font-size:15px;color:#49627a;margin:0}
+#exito dl{
+  background:#f3f7fb;border-radius:15px;padding:16px;
+  display:grid;grid-template-columns:auto 1fr;gap:12px;
+  text-align:left;font-size:15px;margin:22px 0
+}
+#exito dt{color:#48637b}
+#exito dd{margin:0;text-align:right;font-weight:700;overflow-wrap:anywhere}
+#exito button{
+  width:100%;padding:14px;border:0;border-radius:12px;
+  background:linear-gradient(110deg,#10385d,#086d79);
+  color:white;font-weight:700
+}
+#exito button:focus-visible{outline:3px solid #269acd;outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){
+  .top .kpi,.panel.active,.summary-chip{animation:subir .38s ease-out backwards}
+  .top .kpi:nth-child(2){animation-delay:.07s}
+  .top .kpi:nth-child(3){animation-delay:.14s}
+  .kpi{transition:transform .2s,box-shadow .2s}
+  .kpi:hover{transform:translateY(-3px);box-shadow:0 12px 25px #09274422}
+  #exito[open]{animation:subir .32s ease-out}
+  #exito[open] svg{animation:sello .45s .08s backwards}
+  #exito[open] path{animation:trazo .35s .32s backwards;stroke-dasharray:60}
+  #exito[open] dl{animation:subir .32s .16s backwards}
+  @keyframes subir{from{opacity:0;transform:translateY(12px)}}
+  @keyframes sello{from{transform:scale(.6)}70%{transform:scale(1.08)}}
+  @keyframes trazo{from{stroke-dashoffset:60}to{stroke-dashoffset:0}}
+}
+</style>
+<dialog id="exito" aria-labelledby="tituloExito" aria-describedby="datosExito">
+  <svg viewBox="0 0 40 40" aria-hidden="true">
+    <path d="M6 21L16 31L34 10" fill="none" stroke="white"
+      stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <h2 id="tituloExito">¡Notificado exitosamente!</h2>
+  <p>Google Sheets confirmó el registro.</p>
+  <dl id="datosExito">
+    <dt>Notificador</dt><dd></dd>
+    <dt>Fecha del reporte</dt><dd></dd>
+    <dt>Semana</dt><dd></dd>
+    <dt>Hora de envío</dt><dd></dd>
+  </dl>
+  <form method="dialog"><button autofocus>Aceptar</button></form>
+</dialog>
+<script>
+function mostrarExito(r, horario){
+  const d=document.getElementById("exito");
+  const datos=[
+    r.usuario, mostrarFecha(r.fecha), etiquetaSE(epiInfo(r.fecha)),
+    horario ? r.horaNotificacion : "Sin confirmar"
+  ];
+  if(typeof d.showModal!=="function"){
+    alert("¡Notificado exitosamente!\n"+datos.join("\n"));
+    return;
+  }
+  d.querySelectorAll("dd").forEach((campo,i)=>campo.textContent=datos[i]);
+  d.showModal();
+  return new Promise(resolve=>d.addEventListener("close",resolve,{once:true}));
+}
+</script>
 </body>
 
 </html>
